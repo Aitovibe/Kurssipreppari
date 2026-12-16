@@ -23,8 +23,9 @@ Tarvitset kolme ilmaista tiliä: **Google**-tilin (Gemini-avain), **Cloudflare**
 3. Valitse **Edit code**, poista pohjakoodi ja liitä tilalle tiedoston `proxy/worker.js` sisältö. Valitse **Deploy**.
 4. Valitse workerin **Settings → Variables and Secrets** ja lisää:
    - `GEMINI_API_KEY` – tyyppi **Secret**, arvoksi vaiheen 1 avain
-   - `ALLOWED_ORIGINS` – tyyppi Text, arvoksi sovelluksesi osoite vaiheesta 3, esim. `https://opettaja.github.io` (ilman polkua). Aluksi voit käyttää arvoa `*`, mutta vaihda se myöhemmin.
+   - `ALLOWED_ORIGINS` – tyyppi Text, arvoksi sovelluksesi osoite vaiheesta 3, esim. `https://opettaja.github.io` (ilman polkua). Jos muuttuja puuttuu, välipalvelin hylkää kaikki pyynnöt.
    - (valinnainen) `RATE_PER_MINUTE` – pyyntöjä minuutissa yhdestä laitteesta, oletus 20
+   - (valinnainen) `TOTAL_PER_MINUTE` – pyyntöjä minuutissa yhteensä, oletus 300
    - (valinnainen) `ALLOWED_MODELS` – esim. `gemini-2.5-flash,gemini-2.5-flash-lite`
 5. Kopioi workerin osoite, esim. `https://kurssipreppari.opettaja.workers.dev`.
 
@@ -81,7 +82,31 @@ Opiskelija avaa osoitteen ja voi asentaa sovelluksen:
 - Kurssit ja preppaushistoria tallentuvat vain opiskelijan omalle laitteelle. Mitään ei tallenneta palvelimelle.
 - Sanelu käyttää selaimen omaa puheentunnistusta. Chromessa ja Edgessä puhe käsitellään Googlen tai Microsoftin palvelussa.
 
-**Välipalvelimen suojaus.** `ALLOWED_ORIGINS` sallii vain sovelluksesi osoitteen selaimesta, ja nopeusrajoitus hillitsee väärinkäyttöä. Ne eivät estä taitavaa käyttäjää kutsumasta välipalvelinta muualta. Pahin seuraus on, että ilmaiskiintiö kuluu. Avainta ei voi saada välipalvelimelta selville.
+## Tietoturva
+
+**Mitä sovellus ja välipalvelin tekevät suojaukseksi:**
+- Gemini-avain on vain Cloudflaren Secret-muuttujassa. Se ei näy selaimelle, GitHubiin eikä välipalvelimen vastauksiin.
+- Välipalvelin palvelee vain `ALLOWED_ORIGINS`-osoitetta. Jos muuttuja puuttuu, se hylkää kaikki pyynnöt.
+- Välipalvelin välittää vain sen, mitä sovellus tarvitsee: tekstiä ja enintään kuusi kuvaa (JPEG, PNG, WebP).
+  - Se poistaa muut kentät, kuten Google-haun, työkalut ja turvasuodattimien muutokset.
+  - Se rajaa vastauksen pituuden ja pyynnön koon.
+  - Se hylkää kuva-, ääni- ja videomallit.
+- Nopeusrajoitus: oletuksena 20 pyyntöä minuutissa laitetta kohden ja 300 yhteensä.
+- Sovelluksen sivulla on sisällön suojauskäytäntö (Content-Security-Policy). Sivu voi ajaa vain omia skriptejään ja ottaa yhteyttä vain välipalvelimeen ja Googlen Gemini-palveluun.
+  - **Jos vaihdat välipalvelimen osoitetta, päivitä se myös `index.html`-tiedoston `connect-src`-kohtaan.** Sama koskee `config.json`-tiedoston kurssiosoitteita, jos ne ovat muualla kuin GitHub Pagesissa.
+- Tekoälyn vastaukset ja tiedostojen sisältö näytetään aina pelkkänä tekstinä, joten niihin piilotettu koodi ei voi suorittua.
+- Materiaaliin tai vastaukseen piilotetut tekoälylle annetut ohjeet eivät pääse murtamaan kehotteen rakennetta.
+- Tiedostonlukijat on päivitetty (pdf.js 6, mammoth 1.13). Taulukkolukija toimii omassa eristetyssä säikeessään aikakatkaisun kanssa.
+- Kun sovellus käyttää koulun välipalvelinta, laitteelle aiemmin tallennettu oma API-avain poistetaan automaattisesti.
+
+**Mitä opettajan kannattaa tehdä:**
+- **Älä liitä Gemini-avaimen Google-projektiin laskutusta**, ellei se ole tarkoituksellista. Ilman laskutusta väärinkäyttö voi korkeintaan kuluttaa ilmaiskiintiön, eikä siitä voi tulla kuluja.
+- Rajoita avain Google Cloud Consolessa: **APIs & Services → Credentials →** avain **→ API restrictions → Restrict key → Generative Language API**.
+- Jos epäilet, että avain on vuotanut, luo AI Studiossa uusi avain, vaihda se Cloudflaren `GEMINI_API_KEY`-muuttujaan ja poista vanha.
+- Pidä GitHub- ja Cloudflare-tunnuksissa kaksivaiheinen tunnistautuminen päällä. Niillä voi muuttaa sovellusta, jota opiskelijat käyttävät.
+- Jaa kurssipaketteja vain luotettavista lähteistä.
+
+**Rajoitus:** `ALLOWED_ORIGINS` estää muita verkkosivuja käyttämästä välipalvelinta, mutta taitava käyttäjä voi silti kutsua sitä selaimen ulkopuolelta. Pahin seuraus on, että ilmaiskiintiö kuluu. Avainta ei voi saada selville.
 
 **Ilman välipalvelinta:** Asetukset-välilehdellä voi valita **Oma Gemini API -avain**. Avain tallentuu vain kyseiseen laitteeseen. Tapa sopii opettajan omaan käyttöön tai opiskelijalle, jolla on oma avain. Älä laita avainta `config.json`-tiedostoon, koska silloin kuka tahansa näkee sen.
 

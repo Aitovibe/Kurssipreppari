@@ -72,8 +72,11 @@ async function exportCourse(c){
  note('Kurssipaketti ladattiin. Jaa tiedosto opiskelijoille (esim. Teamsissa tai Moodlessa); he tuovat sen Tuo kurssipaketti -painikkeella. Omat muistiinpanosi eivät kuulu pakettiin.',false);
 }
 async function importCourse(file){
- try{const f=JSON.parse(await file.text());if(f?.format!=='kurssipreppari-kurssi'||!Array.isArray(f.materials))throw new Error('tiedosto ei ole Kurssipreppari-kurssipaketti.');
-  draft={id:uidGen(),name:String(f.name||'Tuotu kurssi'),materials:f.materials.map(x=>({name:String(x.name),text:String(x.text)})),goals:(f.goals||[]).map(x=>({name:String(x.name),text:String(x.text)})),criteria:(f.criteria||[]).map(x=>({name:String(x.name),text:String(x.text)})),notes:[],existing:false};
+ try{if(file.size>100e6)throw new Error('tiedosto on liian suuri (yli 100 Mt).');
+  const f=JSON.parse(await file.text());if(f?.format!=='kurssipreppari-kurssi'||!Array.isArray(f.materials))throw new Error('tiedosto ei ole Kurssipreppari-kurssipaketti.');
+  const docs=a=>(Array.isArray(a)?a:[]).filter(x=>x&&typeof x.text==='string'&&x.text.trim()).slice(0,500).map(x=>({name:String(x.name??'dokumentti').slice(0,200),text:x.text}));
+  draft={id:uidGen(),name:String(f.name||'Tuotu kurssi').slice(0,200),materials:docs(f.materials),goals:docs(f.goals),criteria:docs(f.criteria),notes:[],existing:false};
+  if(!draft.materials.length)throw new Error('paketissa ei ole opetusmateriaalia.');
   await writeCourse();note(`Kurssi ”${draft.name}” tuotiin.`,false);draft=null;await loadCourses();
  }catch(e){note('Tuonti epäonnistui: '+(e.message||e))}
 }
@@ -115,10 +118,15 @@ const libs={};
 function loadScript(src){return new Promise((r,j)=>{const s=document.createElement('script');s.src=src;s.onload=r;s.onerror=()=>j(new Error('Tiedostonlukijan lataus epäonnistui'));document.head.appendChild(s)})}
 const V='vendor/';
 const LIB={
- pdf:async()=>{await loadScript(V+'pdf.min.js');window.pdfjsLib.GlobalWorkerOptions.workerSrc=V+'pdf.worker.min.js'},
+ pdf:async()=>{const m=await import('./vendor/pdf.min.mjs');m.GlobalWorkerOptions.workerSrc=new URL(V+'pdf.worker.min.mjs',location.href).href;window.pdfjsLib=m},
  mammoth:()=>loadScript(V+'mammoth.browser.min.js'),
- zip:()=>loadScript(V+'jszip.min.js'),
- xlsx:()=>loadScript(V+'xlsx.full.min.js')};
+ zip:()=>loadScript(V+'jszip.min.js')};
+/* SheetJS runs in its own worker: a malicious spreadsheet cannot touch the page, and a hang is killed after 60 s */
+function xwork(msg,ms=60000){return new Promise((res,rej)=>{let w;try{w=new Worker(V+'xlsx-worker.js')}catch(e){rej(e);return}
+ const t=setTimeout(()=>{w.terminate();rej(new Error('tiedoston käsittely kesti liian kauan.'))},ms);
+ w.onmessage=e=>{clearTimeout(t);w.terminate();e.data?.ok?res(e.data):rej(new Error(e.data?.error||'tiedostoa ei voitu lukea.'))};
+ w.onerror=e=>{clearTimeout(t);w.terminate();rej(new Error(e.message||'tiedostoa ei voitu lukea.'))};
+ w.postMessage(msg,[msg.buf.buffer])})}
 const need=k=>libs[k]??=LIB[k]().catch(e=>{delete libs[k];throw e});
 const ext=n=>(n.match(/\.([a-z0-9]+)$/)||[])[1]||'';
 const num=s=>+(s.match(/(\d+)\.xml$/)||[0,0])[1];
@@ -145,17 +153,13 @@ async function odf(buf,kind){
   return [...d.getElementsByTagNameNS('*','page')].map((pg,i)=>`[dia ${i+1}]\n`+xmlText(new XMLSerializer().serializeToString(pg),['p','h'])).join('\n\n')}
  return xmlText(x,['p','h']);
 }
-async function sheet(buf){
- await need('xlsx');const wb=XLSX.read(buf,{type:'array'});
- return wb.SheetNames.map(n=>`[taulukko: ${n}]\n`+XLSX.utils.sheet_to_csv(wb.Sheets[n],{blankrows:false})).join('\n\n');
-}
+async function sheet(buf){return (await xwork({op:'sheet',buf})).text}
 function rtf(s){
  return s.replace(/\\par[d]?\b/g,'\n').replace(/\{\\\*[^{}]*\}/g,'').replace(/\\'([0-9a-f]{2})/gi,(m,h)=>String.fromCharCode(parseInt(h,16)))
   .replace(/\\u(-?\d+)\??/g,(m,c)=>String.fromCharCode(c<0?+c+65536:+c)).replace(/\\[a-z]+-?\d* ?/gi,'').replace(/[{}]/g,'');
 }
 /* ---- Office 97–2003 binary formats (OLE compound file) ---- */
-async function cfbOpen(buf){await need('xlsx');return XLSX.CFB.read(buf,{type:'array'})}
-const cfbStream=(c,name)=>{const e=XLSX.CFB.find(c,name);return e&&e.content?Uint8Array.from(e.content):null};
+const cfbStreams=async(buf,names)=>(await xwork({op:'cfb',buf,names})).streams;
 const cp1252=new TextDecoder('windows-1252'),u16=new TextDecoder('utf-16le');
 function cleanOld(t){return t.replace(/\r\n?/g,'\n').replace(/\x0b|\x0c/g,'\n').replace(/\x07/g,'\t').replace(/[\x00-\x08\x0e-\x1f]/g,'').replace(/\t+\n/g,'\n').replace(/\n{3,}/g,'\n\n').trim()}
 function stripFields(t){ // \x13 code \x14 result \x15  -> keep result only
@@ -164,12 +168,12 @@ function stripFields(t){ // \x13 code \x14 result \x15  -> keep result only
   else if(!inCode.includes(true))out+=ch}
  return out}
 async function oldDoc(buf){
- const c=await cfbOpen(buf),w=cfbStream(c,'WordDocument');if(!w)throw new Error('Word-tiedoston sisältöä ei löytynyt.');
+ const c=await cfbStreams(buf,['WordDocument','0Table','1Table']),w=c.WordDocument;if(!w)throw new Error('Word-tiedoston sisältöä ei löytynyt.');
  const dv=new DataView(w.buffer);
  if(dv.getUint16(0,true)!==0xA5EC)throw new Error('tunnistamaton Word-tiedosto.');
  if(dv.getUint16(2,true)<193)throw new Error('liian vanha Word-versio (Word 95 tai vanhempi). Tallenna .docx- tai PDF-muotoon.');
  const flags=dv.getUint16(0x0A,true);if(flags&0x0100)throw new Error('salattua tiedostoa ei voi lukea.');
- const tbl=cfbStream(c,(flags&0x0200)?'1Table':'0Table');if(!tbl)throw new Error('Word-tiedoston taulukkovirta puuttuu.');
+ const tbl=c[(flags&0x0200)?'1Table':'0Table'];if(!tbl)throw new Error('Word-tiedoston taulukkovirta puuttuu.');
  const fcClx=dv.getUint32(0x01A2,true),lcbClx=dv.getUint32(0x01A6,true),tv=new DataView(tbl.buffer);
  let i=fcClx;const end=fcClx+lcbClx;
  while(i<end&&tbl[i]===1)i+=3+tv.getUint16(i+1,true);         // skip Prc
@@ -184,7 +188,7 @@ async function oldDoc(buf){
  return cleanOld(stripFields(txt));
 }
 async function oldPpt(buf){
- const c=await cfbOpen(buf),d=cfbStream(c,'PowerPoint Document');if(!d)throw new Error('PowerPoint-tiedoston sisältöä ei löytynyt.');
+ const d=(await cfbStreams(buf,['PowerPoint Document']))['PowerPoint Document'];if(!d)throw new Error('PowerPoint-tiedoston sisältöä ei löytynyt.');
  const dv=new DataView(d.buffer),slides=[],ids=[],boxes=[],notes=[];
  const text=(t,o,l)=>t===0x0FA0?u16.decode(d.subarray(o,o+l)):cp1252.decode(d.subarray(o,o+l));
  function walk(s,e,ctx){
@@ -221,7 +225,7 @@ async function pageImage(page){
  const v=page.getViewport({scale:1}),sc=Math.min(2.5,1700/Math.max(v.width,v.height)),vp=page.getViewport({scale:sc});
  const c=document.createElement('canvas');c.width=Math.round(vp.width);c.height=Math.round(vp.height);
  const g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);
- await page.render({canvasContext:g,viewport:vp}).promise;
+ await page.render({canvas:c,canvasContext:g,viewport:vp}).promise;
  return new Promise(r=>c.toBlob(r,'image/jpeg',0.85));
 }
 async function shrink(f,max=2000){ // big phone photos -> jpeg, max 2000px, EXIF rotation honoured
@@ -267,7 +271,7 @@ async function extract(file,prog){
  if(['doc','dot'].includes(e)){if(isZip)e='docx';else if(head[0]===0x7B&&head[1]===0x5C)e='rtf';else if(isOle)return oldDoc(new Uint8Array(await buf()))}
  if(['ppt','pps','pot'].includes(e)){if(isZip)e='pptx';else if(isOle)return oldPpt(new Uint8Array(await buf()))}
  if(e==='pdf'){
-  await need('pdf');const pdf=await window.pdfjsLib.getDocument({data:new Uint8Array(await buf())}).promise;const pages=[],scan=[];
+  await need('pdf');const pdf=await window.pdfjsLib.getDocument({data:new Uint8Array(await buf()),isEvalSupported:false,enableXfa:false,enableScripting:false,wasmUrl:V+'wasm/',standardFontDataUrl:V+'standard_fonts/'}).promise;const pages=[],scan=[];
   for(let i=1;i<=pdf.numPages;i++){const p=await pdf.getPage(i);const tc=await p.getTextContent();const t=tc.items.map(x=>x.str+(x.hasEOL?'\n':' ')).join('');pages.push(t);if(t.replace(/\s/g,'').length<25)scan.push(i)}
   if(scan.length){
    const imgs=[];
@@ -340,10 +344,13 @@ const RULES=`Olet opiskelijan kurssipreppausohjaaja. TÄRKEÄT SÄÄNNÖT:
 7. <omat_muistiinpanot> ovat opiskelijan itse kirjoittamia (usein käsin kirjoitettuja ja tekstintunnistettuja), joten niissä voi olla virheitä tai puutteita. Virallinen opetusmateriaali on aina ensisijainen lähde: laadi kysymykset ja mallivastaukset sen pohjalta. Muistiinpanoista näet, mitä opiskelija on pitänyt tärkeänä – hyödynnä sitä painotuksessa. Jos muistiinpanoissa on virhe, joka näkyy myös vastauksissa, mainitse se.
 6. Vastaa pelkkänä JSON-objektina ilman muuta tekstiä.`;
 let ctxCache={id:null,text:''};
+const TAGS=/<(\/?)\s*(kurssi|tavoitteet|arviointiperusteet|opetusmateriaali|dokumentti|omat_muistiinpanot|muistiinpano)\b/gi;
+const safe=t=>String(t??'').replace(TAGS,'‹$1$2');
+const attr=t=>safe(t).replace(/["<>\n\r]/g,' ').slice(0,200);
 function courseCtx(c,full){
  if(ctxCache.id===c.id)return ctxCache.text;
- const part=(tag,arr)=>arr.map(f=>`<${tag} lahde="${f.name.replace(/"/g,"'")}">\n${f.text}\n</${tag}>`).join('\n');
- const t=`<kurssi nimi="${c.name.replace(/"/g,"'")}">\n<tavoitteet>\n${part('dokumentti',full.goals||[])||'(ei annettu)'}\n</tavoitteet>\n<arviointiperusteet>\n${part('dokumentti',full.criteria||[])||'(ei annettu)'}\n</arviointiperusteet>\n<opetusmateriaali>\n${part('dokumentti',full.materials||[])}\n</opetusmateriaali>${(full.notes||[]).length?`\n<omat_muistiinpanot>\n${part('muistiinpano',full.notes)}\n</omat_muistiinpanot>`:''}\n</kurssi>`;
+ const part=(tag,arr)=>arr.map(f=>`<${tag} lahde="${attr(f.name)}">\n${safe(f.text)}\n</${tag}>`).join('\n');
+ const t=`<kurssi nimi="${attr(c.name)}">\n<tavoitteet>\n${part('dokumentti',full.goals||[])||'(ei annettu)'}\n</tavoitteet>\n<arviointiperusteet>\n${part('dokumentti',full.criteria||[])||'(ei annettu)'}\n</arviointiperusteet>\n<opetusmateriaali>\n${part('dokumentti',full.materials||[])}\n</opetusmateriaali>${(full.notes||[]).length?`\n<omat_muistiinpanot>\n${part('muistiinpano',full.notes)}\n</omat_muistiinpanot>`:''}\n</kurssi>`;
  ctxCache={id:c.id,text:t};return t;
 }
 const GAPI='https://generativelanguage.googleapis.com/v1beta';
@@ -402,17 +409,17 @@ async function ask(prompt){
 }
 const modeTxt=m=>m==='naytto'?'NÄYTTÖÖN (ammattiosaamisen näyttö): painota soveltamista, työtehtävän vaiheita, perusteluja, työturvallisuutta ja laatua – "miten toimisit, miksi, mitä tarkistat" -tyyppisiä kysymyksiä.':'KOKEESEEN: painota käsitteiden ymmärtämistä, selittämistä, vertailua ja soveltamista materiaalin pohjalta.';
 function sessSummary(s){
- return s.items.map((it,i)=>`Kysymys ${i+1} (aihe: ${it.aihe}; tavoite: ${it.tavoite||'-'}):\n`+it.turns.map((t,j)=>`  ${j?'Jatkokysymys':'Kysymys'}: ${t.q}\n  Opiskelijan vastaus: ${t.a??'(ei vastattu)'}\n  Arvio: ${t.taso??'-'}/3 – ${t.palaute||''}`).join('\n')).join('\n\n');
+ return s.items.map((it,i)=>`Kysymys ${i+1} (aihe: ${it.aihe}; tavoite: ${it.tavoite||'-'}):\n`+it.turns.map((t,j)=>`  ${j?'Jatkokysymys':'Kysymys'}: ${t.q}\n  Opiskelijan vastaus: ${safe(t.a??'(ei vastattu)')}\n  Arvio: ${t.taso??'-'}/3 – ${t.palaute||''}`).join('\n')).join('\n\n');
 }
 async function nextQuestion(){
  const s=S.sess;
- const p=`${RULES}\n\n${s.ctx}\n\nTehtävä: Opiskelija valmistautuu ${modeTxt(s.mode)}\n${s.focus?`Opiskelija haluaa painottaa: ${s.focus}\n`:''}Tähänastinen preppaus:\n${sessSummary(s)||'(ei vielä kysymyksiä)'}\n\nLaadi seuraava PÄÄKYSYMYS (${s.items.length+1}/${s.max}). Valitse aihe, jota ei ole vielä kysytty tai joka meni heikosti, ja kata eri tavoitteita tasaisesti. Kysy yksi asia kerrallaan, avoimesti (ei monivalintaa). Vaikeustaso arviointiperusteiden mukaan, vaihtele tasoa.\nPalauta JSON: {"aihe":"lyhyt aiheen nimi","tavoite":"mihin kurssin tavoitteeseen kysymys liittyy","lahde":"materiaalin dokumentti ja kohta (esim. sivu)","kysymys":"kysymys opiskelijalle"}`;
+ const p=`${RULES}\n\n${s.ctx}\n\nTehtävä: Opiskelija valmistautuu ${modeTxt(s.mode)}\n${s.focus?`Opiskelija haluaa painottaa: ${safe(s.focus)}\n`:''}Tähänastinen preppaus:\n${sessSummary(s)||'(ei vielä kysymyksiä)'}\n\nLaadi seuraava PÄÄKYSYMYS (${s.items.length+1}/${s.max}). Valitse aihe, jota ei ole vielä kysytty tai joka meni heikosti, ja kata eri tavoitteita tasaisesti. Kysy yksi asia kerrallaan, avoimesti (ei monivalintaa). Vaikeustaso arviointiperusteiden mukaan, vaihtele tasoa.\nPalauta JSON: {"aihe":"lyhyt aiheen nimi","tavoite":"mihin kurssin tavoitteeseen kysymys liittyy","lahde":"materiaalin dokumentti ja kohta (esim. sivu)","kysymys":"kysymys opiskelijalle"}`;
  const r=await ask(p);
  s.items.push({aihe:String(r.aihe||'Aihe'),tavoite:String(r.tavoite||''),lahde:String(r.lahde||''),turns:[{q:String(r.kysymys||'')}],done:false});
 }
 async function evaluate(){
  const s=S.sess,it=s.items.at(-1),t=it.turns.at(-1),fu=it.turns.length-1;
- const p=`${RULES}\n\n${s.ctx}\n\nTehtävä: Opiskelija valmistautuu ${modeTxt(s.mode)}\nNykyinen aihe: ${it.aihe} (tavoite: ${it.tavoite}; lähde: ${it.lahde})\nKeskustelu tästä aiheesta:\n${it.turns.map((x,j)=>`${j?'Jatkokysymys':'Kysymys'}: ${x.q}\nVastaus: ${x.a}`).join('\n')}${t.spoken?'\nHUOM: viimeisin vastaus on sanottu ääneen ja muutettu tekstiksi puheentunnistuksella. Älä arvioi kirjoitusasua, välimerkkejä tai puhekieltä, ja tulkitse ilmeiset puheentunnistusvirheet (väärin kuullut sanat) asiayhteydestä. Arvioi sisältöä ja sitä, osaako opiskelija selittää asian suullisesti.':''}\n\nArvioi VIIMEISIN vastaus materiaalia ja arviointiperusteita vasten. Jatkokysymyksiä on jo esitetty ${fu}/${MAX_FOLLOW}.\n- Jos vastaus on puutteellinen, epätarkka tai pintapuolinen ja jatkokysymyksiä on jäljellä, esitä tarkentava jatkokysymys, joka ohjaa puuttuvaan kohtaan paljastamatta vastausta.\n- Jos vastaus on hyvä, voit syventää yhdellä soveltavalla jatkokysymyksellä, tai jättää jatkokysymyksen tyhjäksi.\n- Jos jatkokysymyksiä ei ole jäljellä, jätä jatkokysymys tyhjäksi.\nTaso: 0 = väärin tai ei vastausta, 1 = puutteellinen, 2 = hyvä, 3 = erinomainen (vastaa arviointiperusteiden korkeinta tasoa).\nPalauta JSON: {"taso":0,"palaute":"2–4 lausetta: mikä oli oikein ja mitä puuttui tai oli virheellistä","jatkokysymys":"tai tyhjä merkkijono","mallivastaus":"tiivis hyvä vastaus koko aiheeseen pelkän materiaalin pohjalta","lahde":"mistä kohtaa materiaalia asia löytyy"}`;
+ const p=`${RULES}\n\n${s.ctx}\n\nTehtävä: Opiskelija valmistautuu ${modeTxt(s.mode)}\nNykyinen aihe: ${it.aihe} (tavoite: ${it.tavoite}; lähde: ${it.lahde})\nKeskustelu tästä aiheesta:\n${it.turns.map((x,j)=>`${j?'Jatkokysymys':'Kysymys'}: ${x.q}\nVastaus: ${safe(x.a)}`).join('\n')}${t.spoken?'\nHUOM: viimeisin vastaus on sanottu ääneen ja muutettu tekstiksi puheentunnistuksella. Älä arvioi kirjoitusasua, välimerkkejä tai puhekieltä, ja tulkitse ilmeiset puheentunnistusvirheet (väärin kuullut sanat) asiayhteydestä. Arvioi sisältöä ja sitä, osaako opiskelija selittää asian suullisesti.':''}\n\nArvioi VIIMEISIN vastaus materiaalia ja arviointiperusteita vasten. Jatkokysymyksiä on jo esitetty ${fu}/${MAX_FOLLOW}.\n- Jos vastaus on puutteellinen, epätarkka tai pintapuolinen ja jatkokysymyksiä on jäljellä, esitä tarkentava jatkokysymys, joka ohjaa puuttuvaan kohtaan paljastamatta vastausta.\n- Jos vastaus on hyvä, voit syventää yhdellä soveltavalla jatkokysymyksellä, tai jättää jatkokysymyksen tyhjäksi.\n- Jos jatkokysymyksiä ei ole jäljellä, jätä jatkokysymys tyhjäksi.\nTaso: 0 = väärin tai ei vastausta, 1 = puutteellinen, 2 = hyvä, 3 = erinomainen (vastaa arviointiperusteiden korkeinta tasoa).\nPalauta JSON: {"taso":0,"palaute":"2–4 lausetta: mikä oli oikein ja mitä puuttui tai oli virheellistä","jatkokysymys":"tai tyhjä merkkijono","mallivastaus":"tiivis hyvä vastaus koko aiheeseen pelkän materiaalin pohjalta","lahde":"mistä kohtaa materiaalia asia löytyy"}`;
  const r=await ask(p);
  t.taso=Math.max(0,Math.min(3,Number(r.taso)||0));t.palaute=String(r.palaute||'');
  it.malli=String(r.mallivastaus||it.malli||'');if(r.lahde)it.lahde=String(r.lahde);
@@ -658,7 +665,7 @@ for(const id of['sMode','sProxy','sKey','sModel','sLang'])$(id).addEventListener
 $('testBtn').onclick=async()=>{
  saveSettings();const c=cfg(),o=$('testOut');
  if(c.mode==='proxy'&&!c.proxyUrl){o.textContent='Välipalvelimen osoite puuttuu. Jos välipalvelinta ei ole vielä perustettu, valitse Yhteystapa: Oma Gemini API -avain.';return}
- if(c.mode==='proxy'&&!/^https?:\/\//.test(c.proxyUrl)){o.textContent='Välipalvelimen osoitteen pitää alkaa https://';return}
+ if(c.mode==='proxy'&&!/^https:\/\//.test(c.proxyUrl)){o.textContent='Välipalvelimen osoitteen pitää alkaa https://';return}
  if(c.mode==='key'&&!c.apiKey){o.textContent='Liitä ensin Gemini API -avain yllä olevaan kenttään.';return}
  o.textContent='Testataan…';
  try{
@@ -687,6 +694,7 @@ start(lsJ('kp-state',{}));
 
 (async()=>{
  try{const r=await fetch('config.json',{cache:'no-cache'});if(r.ok)CONFIG=await r.json()||{}}catch{}
+ if(cfg().locked){const u=lsJ('kp-settings',{});if(u.apiKey||u.proxyUrl){delete u.apiKey;delete u.proxyUrl;lsS('kp-settings',u)}}
  initDictation(webDictation());initTts(webTts());
  if(!aiReady())note('Aloita määrittämällä tekoälyyhteys Asetukset-välilehdellä – tai jos opettaja antoi valmiin sovellusosoitteen, käytä sitä.',false);
  await loadCourses();await loadSessions();
