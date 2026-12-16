@@ -1,15 +1,15 @@
 /**
- * Kurssipreppari – Gemini-välipalvelin (Cloudflare Worker, ilmainen taso riittää).
- * Pitää opettajan Gemini API -avaimen piilossa: opiskelijan sovellus ei koskaan näe avainta.
+ * Kurssipreppari \u2013 Gemini-v\u00e4lipalvelin (Cloudflare Worker, ilmainen taso riitt\u00e4\u00e4).
+ * Pit\u00e4\u00e4 opettajan Gemini API -avaimen piilossa: opiskelijan sovellus ei koskaan n\u00e4e avainta.
  *
- * Ympäristömuuttujat (Cloudflaren hallinnassa: Settings → Variables and Secrets):
- *   GEMINI_API_KEY   (Secret)  – Google AI Studion avain
- *   ALLOWED_ORIGINS  (teksti)  – sovelluksen osoite, esim. https://koulu.github.io  (useampi pilkulla; * = kaikki)
- *   ALLOWED_MODELS   (valinn.) – sallitut mallit pilkulla, esim. gemini-2.5-flash,gemini-2.5-flash-lite
- *   RATE_PER_MINUTE  (valinn.) – pyyntöjä minuutissa / IP-osoite, oletus 20
+ * Ymp\u00e4rist\u00f6muuttujat (Cloudflaren hallinnassa: Settings \u2192 Variables and Secrets):
+ *   GEMINI_API_KEY   (Secret)  \u2013 Google AI Studion avain
+ *   ALLOWED_ORIGINS  (teksti)  \u2013 sovelluksen osoite, esim. https://koulu.github.io  (useampi pilkulla; * = kaikki)
+ *   ALLOWED_MODELS   (valinn.) \u2013 sallitut mallit pilkulla, esim. gemini-2.5-flash,gemini-2.5-flash-lite
+ *   RATE_PER_MINUTE  (valinn.) \u2013 pyynt\u00f6j\u00e4 minuutissa / IP-osoite, oletus 20
  */
 const GEMINI = 'https://generativelanguage.googleapis.com/v1beta';
-const hits = new Map(); // ip -> [timestamps]   (per Worker-instanssi; karkea suoja väärinkäyttöä vastaan)
+const hits = new Map(); // ip -> [timestamps]   (per Worker-instanssi; karkea suoja v\u00e4\u00e4rink\u00e4ytt\u00f6\u00e4 vastaan)
 
 function cors(env, origin) {
   const list = (env.ALLOWED_ORIGINS || '*').split(',').map(s => s.trim()).filter(Boolean);
@@ -37,18 +37,18 @@ export default {
     const origin = req.headers.get('Origin') || '';
     const c = cors(env, origin);
     const path = new URL(req.url).pathname.replace(/\/+$/, '');
-    // Tila-sivu: avaa välipalvelimen osoite selaimessa nähdäksesi, onko kaikki kunnossa (ei paljasta avainta).
+    // Tila-sivu: avaa v\u00e4lipalvelimen osoite selaimessa n\u00e4hd\u00e4ksesi, onko kaikki kunnossa (ei paljasta avainta).
     if (req.method === 'GET' && path === '') return json({
-      palvelu: 'Kurssipreppari-välipalvelin', toimii: true,
+      palvelu: 'Kurssipreppari-v\u00e4lipalvelin', toimii: true,
       avain_asetettu: !!env.GEMINI_API_KEY,
-      sallitut_osoitteet: env.ALLOWED_ORIGINS || '* (kaikki – vaihda sovelluksesi osoitteeksi)'
+      sallitut_osoitteet: env.ALLOWED_ORIGINS || '* (kaikki \u2013 vaihda sovelluksesi osoitteeksi)'
     }, 200, { 'Access-Control-Allow-Origin': '*' });
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: c.headers });
-    // Väärä osoite: kerro syy selaimelle luettavasti (pelkkä virheilmoitus, avainta ei käytetä).
-    if (!c.ok) return err(`Välipalvelimen ALLOWED_ORIGINS ei salli osoitetta ${origin || '(tuntematon)'}. Aseta Cloudflaressa ALLOWED_ORIGINS = ${origin || 'sovelluksen osoite'}`, 403, { ...c.headers, 'Access-Control-Allow-Origin': origin || '*' });
-    if (!env.GEMINI_API_KEY) return err('GEMINI_API_KEY puuttuu välipalvelimen asetuksista.', 500, c.headers);
+    // V\u00e4\u00e4r\u00e4 osoite: kerro syy selaimelle luettavasti (pelkk\u00e4 virheilmoitus, avainta ei k\u00e4ytet\u00e4).
+    if (!c.ok) return err(`V\u00e4lipalvelimen ALLOWED_ORIGINS ei salli osoitetta ${origin || '(tuntematon)'}. Aseta Cloudflaressa ALLOWED_ORIGINS = ${origin || 'sovelluksen osoite'}`, 403, { ...c.headers, 'Access-Control-Allow-Origin': origin || '*' });
+    if (!env.GEMINI_API_KEY) return err('GEMINI_API_KEY puuttuu v\u00e4lipalvelimen asetuksista.', 500, c.headers);
     const ip = req.headers.get('CF-Connecting-IP') || 'x';
-    if (limited(ip, Number(env.RATE_PER_MINUTE) || 20)) return err('Liian monta pyyntöä. Odota hetki.', 429, c.headers);
+    if (limited(ip, Number(env.RATE_PER_MINUTE) || 20)) return err('Liian monta pyynt\u00f6\u00e4. Odota hetki.', 429, c.headers);
 
     const key = { 'x-goog-api-key': env.GEMINI_API_KEY };
 
@@ -61,8 +61,8 @@ export default {
     }
 
     if (req.method === 'POST' && path.endsWith('/generate')) {
-      if (Number(req.headers.get('content-length') || 0) > 20e6) return err('Pyyntö on liian suuri.', 413, c.headers);
-      let body; try { body = await req.json(); } catch { return err('Virheellinen pyyntö.', 400, c.headers); }
+      if (Number(req.headers.get('content-length') || 0) > 20e6) return err('Pyynt\u00f6 on liian suuri.', 413, c.headers);
+      let body; try { body = await req.json(); } catch { return err('Virheellinen pyynt\u00f6.', 400, c.headers); }
       const model = String(body.model || 'gemini-2.5-flash');
       const allowed = (env.ALLOWED_MODELS || '').split(',').map(s => s.trim()).filter(Boolean);
       if (!/^gemini-[\w.-]+$/.test(model) || (allowed.length && !allowed.includes(model))) return err('Mallia ei sallita.', 400, c.headers);
