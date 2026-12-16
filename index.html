@@ -196,7 +196,7 @@ label.btn:focus-within{outline:3px solid var(--hl);outline-offset:2px}
     <p id="cfgLocked" class="muted small hidden">Opettaja on määrittänyt yhteyden valmiiksi. Sinun ei tarvitse tehdä mitään.</p>
     <div id="cfgFields">
      <label for="sMode" style="margin-top:10px">Yhteystapa</label>
-     <select id="sMode"><option value="proxy">Koulun välipalvelin (suositus)</option><option value="key">Oma Gemini API -avain</option></select>
+     <select id="sMode"><option value="key">Oma Gemini API -avain</option><option value="proxy">Koulun välipalvelin</option></select>
      <div id="proxyRow" style="margin-top:12px"><label for="sProxy">Välipalvelimen osoite</label><input id="sProxy" placeholder="https://kurssipreppari.koulu.workers.dev"></div>
      <div id="keyRow" class="hidden" style="margin-top:12px"><label for="sKey">Gemini API -avain</label><input id="sKey" type="password" autocomplete="off" placeholder="AIza…">
       <p class="muted small">Ilmaisen avaimen saa osoitteesta aistudio.google.com (kirjaudu Google-tilillä → Get API key). Avain tallentuu vain tähän laitteeseen.</p></div>

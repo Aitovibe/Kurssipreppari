@@ -21,7 +21,7 @@ const lsJ=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return
 const lsS=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}};
 function cfg(){const u=lsJ('kp-settings',{}),c=CONFIG;
  const locked=!!(c.proxyUrl||c.apiKey);
- return {locked,mode:locked?(c.proxyUrl?'proxy':'key'):(u.mode||'proxy'),proxyUrl:(locked?c.proxyUrl:u.proxyUrl)||'',apiKey:(locked?c.apiKey:u.apiKey)||'',
+ return {locked,mode:locked?(c.proxyUrl?'proxy':'key'):(u.mode||'key'),proxyUrl:(locked?c.proxyUrl:u.proxyUrl)||'',apiKey:(locked?c.apiKey:u.apiKey)||'',
   model:(locked&&c.model)||u.model||c.model||'gemini-2.5-flash',speechLang:u.speechLang||c.speechLang||'fi-FI'}}
 const aiReady=()=>{const c=cfg();return c.mode==='proxy'?!!c.proxyUrl:!!c.apiKey};
 
@@ -632,7 +632,11 @@ function renderSettings(){
 function saveSettings(){const u=lsJ('kp-settings',{});u.mode=$('sMode').value;u.proxyUrl=$('sProxy').value.trim();u.apiKey=$('sKey').value.trim();u.model=$('sModel').value;u.speechLang=$('sLang').value;lsS('kp-settings',u);tts?.repick?.();renderSettings()}
 for(const id of['sMode','sProxy','sKey','sModel','sLang'])$(id).addEventListener('change',saveSettings);
 $('testBtn').onclick=async()=>{
- saveSettings();const c=cfg(),o=$('testOut');o.textContent='Testataan…';
+ saveSettings();const c=cfg(),o=$('testOut');
+ if(c.mode==='proxy'&&!c.proxyUrl){o.textContent='Välipalvelimen osoite puuttuu. Jos välipalvelinta ei ole vielä perustettu, valitse Yhteystapa: Oma Gemini API -avain.';return}
+ if(c.mode==='proxy'&&!/^https?:\/\//.test(c.proxyUrl)){o.textContent='Välipalvelimen osoitteen pitää alkaa https://';return}
+ if(c.mode==='key'&&!c.apiKey){o.textContent='Liitä ensin Gemini API -avain yllä olevaan kenttään.';return}
+ o.textContent='Testataan…';
  try{
   const r=c.mode==='proxy'?await fetch(c.proxyUrl.replace(/\/+$/,'')+'/models'):await fetch(GAPI+'/models?pageSize=200',{headers:{'x-goog-api-key':c.apiKey}});
   if(!r.ok){let m='';try{m=(await r.json()).error?.message||''}catch{}throw new Error(`${r.status} ${m}`)}
