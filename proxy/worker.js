@@ -36,13 +36,20 @@ export default {
   async fetch(req, env) {
     const origin = req.headers.get('Origin') || '';
     const c = cors(env, origin);
+    const path = new URL(req.url).pathname.replace(/\/+$/, '');
+    // Tila-sivu: avaa välipalvelimen osoite selaimessa nähdäksesi, onko kaikki kunnossa (ei paljasta avainta).
+    if (req.method === 'GET' && path === '') return json({
+      palvelu: 'Kurssipreppari-välipalvelin', toimii: true,
+      avain_asetettu: !!env.GEMINI_API_KEY,
+      sallitut_osoitteet: env.ALLOWED_ORIGINS || '* (kaikki – vaihda sovelluksesi osoitteeksi)'
+    }, 200, { 'Access-Control-Allow-Origin': '*' });
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: c.headers });
-    if (!c.ok) return err('Tämä osoite ei saa käyttää välipalvelinta.', 403, c.headers);
+    // Väärä osoite: kerro syy selaimelle luettavasti (pelkkä virheilmoitus, avainta ei käytetä).
+    if (!c.ok) return err(`Välipalvelimen ALLOWED_ORIGINS ei salli osoitetta ${origin || '(tuntematon)'}. Aseta Cloudflaressa ALLOWED_ORIGINS = ${origin || 'sovelluksen osoite'}`, 403, { ...c.headers, 'Access-Control-Allow-Origin': origin || '*' });
     if (!env.GEMINI_API_KEY) return err('GEMINI_API_KEY puuttuu välipalvelimen asetuksista.', 500, c.headers);
     const ip = req.headers.get('CF-Connecting-IP') || 'x';
     if (limited(ip, Number(env.RATE_PER_MINUTE) || 20)) return err('Liian monta pyyntöä. Odota hetki.', 429, c.headers);
 
-    const path = new URL(req.url).pathname.replace(/\/+$/, '');
     const key = { 'x-goog-api-key': env.GEMINI_API_KEY };
 
     if (req.method === 'GET' && path.endsWith('/models')) {

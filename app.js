@@ -375,7 +375,11 @@ async function gemini(parts,{json=true,maxTokens=8192,onWait,onHeal,noRetry=fals
 }
 async function listModels(){
  const c=cfg();
- const r=c.mode==='proxy'?await fetch(c.proxyUrl.replace(/\/+$/,'')+'/models'):await fetch(GAPI+'/models?pageSize=200',{headers:{'x-goog-api-key':c.apiKey}});
+ let r;
+ try{r=c.mode==='proxy'?await fetch(c.proxyUrl.replace(/\/+$/,'')+'/models'):await fetch(GAPI+'/models?pageSize=200',{headers:{'x-goog-api-key':c.apiKey}})}
+ catch{throw new Error(c.mode==='proxy'
+  ?'Välipalvelimeen ei saatu yhteyttä. Avaa välipalvelimen osoite selaimen uudessa välilehdessä: jos siinä lukee "Kurssipreppari-välipalvelin", tarkista Cloudflaressa ALLOWED_ORIGINS = '+location.origin+'. Jos siinä lukee "Hello World", Kurssipreppari-koodia ei ole vielä liitetty tai julkaistu (Deploy). Jos sivu ei aukea, osoitteessa on kirjoitusvirhe.'
+  :'Googlen palveluun ei saatu yhteyttä. Tarkista verkkoyhteys.')}
  if(!r.ok){let m='';try{m=(await r.json()).error?.message||''}catch{}throw new Error(`${r.status} ${m}`)}
  const ver=n=>{const x=n.match(/gemini-(\d+(?:\.\d+)?)/);return x?parseFloat(x[1]):0};
  const bad=/lite|exp|tts|image|live|audio|embed|learnlm|aqa|computer|robotics|native|nano|veo|imagen/;
