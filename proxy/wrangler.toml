@@ -1,0 +1,9 @@
+name = "kurssipreppari"
+main = "worker.js"
+compatibility_date = "2026-11-01"
+
+[vars]
+ALLOWED_ORIGINS = "*"        # vaihda sovelluksesi osoitteeksi, esim. "https://koulu.github.io"
+# ALLOWED_MODELS = "gemini-2.5-flash,gemini-2.5-flash-lite"
+# RATE_PER_MINUTE = "20"
+# Avain annetaan salaisuutena:  npx wrangler secret put GEMINI_API_KEY

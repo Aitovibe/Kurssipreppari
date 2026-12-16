@@ -1,0 +1,4 @@
+Tähän kansioon voi laittaa kurssipaketteja (.json), jotka on viety sovelluksesta
+"Vie paketiksi" -painikkeella. Lisää jokainen paketti config.json-tiedoston
+"courses"-listaan, esim. "courses": ["courses/sahkoturvallisuus.json"].
+Silloin kurssi näkyy kaikille opiskelijoille automaattisesti.
