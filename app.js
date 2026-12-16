@@ -22,7 +22,7 @@ const lsS=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}};
 function cfg(){const u=lsJ('kp-settings',{}),c=CONFIG;
  const locked=!!(c.proxyUrl||c.apiKey);
  return {locked,mode:locked?(c.proxyUrl?'proxy':'key'):(u.mode||'key'),proxyUrl:(locked?c.proxyUrl:u.proxyUrl)||'',apiKey:(locked?c.apiKey:u.apiKey)||'',
-  model:(locked&&c.model)||u.model||c.model||'gemini-2.5-flash',speechLang:u.speechLang||c.speechLang||'fi-FI'}}
+  model:(locked?(u.autoModel||c.model):(u.model||u.autoModel||c.model))||'gemini-flash-latest',speechLang:u.speechLang||c.speechLang||'fi-FI'}}
 const aiReady=()=>{const c=cfg();return c.mode==='proxy'?!!c.proxyUrl:!!c.apiKey};
 
 /* ---------- storage: IndexedDB on this device ---------- */
@@ -348,8 +348,8 @@ function courseCtx(c,full){
 }
 const GAPI='https://generativelanguage.googleapis.com/v1beta';
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-async function gemini(parts,{json=true,maxTokens=8192,onWait}={}){
- const c=cfg();if(!aiReady())throw new Error('Tekoälyyhteyttä ei ole määritetty. Avaa Asetukset-välilehti.');
+async function gemini(parts,{json=true,maxTokens=8192,onWait,onHeal,noRetry=false,noHeal=false}={}){
+ let c=cfg();let healed=false;if(!aiReady())throw new Error('Tekoälyyhteyttä ei ole määritetty. Avaa Asetukset-välilehti.');
  const body={contents:[{role:'user',parts}],generationConfig:{maxOutputTokens:maxTokens,temperature:json?0.7:0.1,...(json?{responseMimeType:'application/json'}:{})}};
  for(let attempt=0;;attempt++){
   let res;
@@ -358,12 +358,13 @@ async function gemini(parts,{json=true,maxTokens=8192,onWait}={}){
     ?await fetch(c.proxyUrl.replace(/\/+$/,'')+'/generate',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({model:c.model,request:body})})
     :await fetch(`${GAPI}/models/${encodeURIComponent(c.model)}:generateContent`,{method:'POST',headers:{'content-type':'application/json','x-goog-api-key':c.apiKey},body:JSON.stringify(body)});
   }catch{throw new Error('Tekoälypalveluun ei saatu yhteyttä. Tarkista verkkoyhteys'+(c.mode==='proxy'?' ja välipalvelimen osoite.':'.'))}
-  if((res.status===429||res.status===503||res.status===500)&&attempt<3){const w=[15,30,60][attempt];onWait?.(w);await sleep(w*1000);continue}
+  if(res.status===404&&!noHeal&&!healed){healed=true;onHeal?.();const m=await pickModel(c.model);if(m){c=cfg();attempt--;continue}}
+  if((res.status===429||res.status===503||res.status===500)&&attempt<3&&!noRetry){const w=[15,30,60][attempt];onWait?.(w);await sleep(w*1000);continue}
   if(!res.ok){let m='';try{m=(await res.json()).error?.message||''}catch{}
    if(res.status===429)throw new Error('Gemini-ilmaiskiintiö on käytetty (minuutti- tai päiväraja). Odota hetki tai jatka huomenna.');
    if(res.status===400&&/API key/i.test(m))throw new Error('Gemini API -avain ei kelpaa. Tarkista avain asetuksista.');
    if(res.status===403)throw new Error('Gemini hylkäsi pyynnön (403). '+m);
-   if(res.status===404)throw new Error(`Mallia ${c.model} ei löytynyt. Valitse toinen malli asetuksista.`);
+   if(res.status===404)throw new Error(`Mallia ${c.model} ei löytynyt, eikä toimivaa korvaavaa mallia löytynyt automaattisesti. ${m}`);
    throw new Error(`Gemini-virhe ${res.status}: ${m}`)}
   const d=await res.json(),cand=d.candidates?.[0];
   if(!cand)throw new Error(d.promptFeedback?.blockReason?`Gemini esti pyynnön (${d.promptFeedback.blockReason}).`:'Gemini ei palauttanut vastausta.');
@@ -371,6 +372,25 @@ async function gemini(parts,{json=true,maxTokens=8192,onWait}={}){
   if(!text&&cand.finishReason)throw new Error(`Gemini ei palauttanut tekstiä (${cand.finishReason}).`);
   return text;
  }
+}
+async function listModels(){
+ const c=cfg();
+ const r=c.mode==='proxy'?await fetch(c.proxyUrl.replace(/\/+$/,'')+'/models'):await fetch(GAPI+'/models?pageSize=200',{headers:{'x-goog-api-key':c.apiKey}});
+ if(!r.ok){let m='';try{m=(await r.json()).error?.message||''}catch{}throw new Error(`${r.status} ${m}`)}
+ const ver=n=>{const x=n.match(/gemini-(\d+(?:\.\d+)?)/);return x?parseFloat(x[1]):0};
+ const bad=/lite|exp|tts|image|live|audio|embed|learnlm|aqa|computer|robotics|native|nano|veo|imagen/;
+ const rank=n=>(n==='gemini-flash-latest'?-1000:0)+(bad.test(n)?200:0)+(/preview/.test(n)?50:0)+(/flash/.test(n)?0:/pro/.test(n)?20:40)-ver(n)*2;
+ return ((await r.json()).models||[]).filter(m=>(m.supportedGenerationMethods||[]).includes('generateContent')&&/gemini/.test(m.name))
+  .map(m=>m.name.replace(/^models\//,'')).filter((v,i,a)=>a.indexOf(v)===i).sort((a,b)=>rank(a)-rank(b));
+}
+async function pickModel(skip){ // try models in order of preference, remember the first that answers
+ let ms;try{ms=await listModels()}catch{return null}
+ for(const m of ms.filter(x=>x!==skip).slice(0,8)){
+  const u=lsJ('kp-settings',{}),keep={...u};u.autoModel=m;if(!cfg().locked)u.model=m;lsS('kp-settings',u);
+  try{await gemini([{text:'Vastaa JSON-objektilla {"ok":true}.'}],{json:true,maxTokens:512,noRetry:true,noHeal:true});return m}
+  catch(e){lsS('kp-settings',keep);if(/kiintiö/i.test(e.message)){u.autoModel=m;if(!cfg().locked)u.model=m;lsS('kp-settings',u);return m}}
+ }
+ return null;
 }
 async function ask(prompt){
  const t=await gemini([{text:prompt}],{json:true});
@@ -629,7 +649,7 @@ function renderSettings(){
  $('proxyRow').classList.toggle('hidden',c.mode!=='proxy');$('keyRow').classList.toggle('hidden',c.mode!=='key');
  $('voiceNote').textContent=tts?(tts.hasVoice()?'Laitteessa on valitun kielen puheääni.':'Laitteesta ei löytynyt valitun kielen puheääntä. Windowsissa: Asetukset → Aika ja kieli → Kieli ja alue → lisää kieli ja sen puhe.'):'Tämä selain ei tue ääneen lukemista.';
 }
-function saveSettings(){const u=lsJ('kp-settings',{});u.mode=$('sMode').value;u.proxyUrl=$('sProxy').value.trim();u.apiKey=$('sKey').value.trim();u.model=$('sModel').value;u.speechLang=$('sLang').value;lsS('kp-settings',u);tts?.repick?.();renderSettings()}
+function saveSettings(){const u=lsJ('kp-settings',{});u.mode=$('sMode').value;u.proxyUrl=$('sProxy').value.trim();u.apiKey=$('sKey').value.trim();u.model=$('sModel').value;if(u.model!==u.autoModel)delete u.autoModel;u.speechLang=$('sLang').value;lsS('kp-settings',u);tts?.repick?.();renderSettings()}
 for(const id of['sMode','sProxy','sKey','sModel','sLang'])$(id).addEventListener('change',saveSettings);
 $('testBtn').onclick=async()=>{
  saveSettings();const c=cfg(),o=$('testOut');
@@ -638,11 +658,12 @@ $('testBtn').onclick=async()=>{
  if(c.mode==='key'&&!c.apiKey){o.textContent='Liitä ensin Gemini API -avain yllä olevaan kenttään.';return}
  o.textContent='Testataan…';
  try{
-  const r=c.mode==='proxy'?await fetch(c.proxyUrl.replace(/\/+$/,'')+'/models'):await fetch(GAPI+'/models?pageSize=200',{headers:{'x-goog-api-key':c.apiKey}});
-  if(!r.ok){let m='';try{m=(await r.json()).error?.message||''}catch{}throw new Error(`${r.status} ${m}`)}
-  const ms=((await r.json()).models||[]).filter(m=>(m.supportedGenerationMethods||[]).includes('generateContent')&&/gemini/.test(m.name)).map(m=>m.name.replace(/^models\//,''));
-  if(ms.length){$('sModel').innerHTML=ms.map(m=>`<option>${esc(m)}</option>`).join('');$('sModel').value=ms.includes(c.model)?c.model:(ms.find(m=>/flash/.test(m)&&!/lite|exp|preview|tts|image|live/.test(m))||ms[0]);saveSettings()}
-  await gemini([{text:'Vastaa JSON-objektilla {"ok":true}.'}],{json:true,maxTokens:256});
+  const ms=await listModels();
+  if(ms.length){$('sModel').innerHTML=ms.map(m=>`<option>${esc(m)}</option>`).join('');if(!ms.includes(c.model)){$('sModel').value=ms[0];saveSettings()}else $('sModel').value=c.model}
+  o.textContent='Testataan mallia…';
+  await gemini([{text:'Vastaa JSON-objektilla {"ok":true}.'}],{json:true,maxTokens:512,noRetry:true,onHeal:()=>{o.textContent='Malli ei ole käytettävissä – etsitään toimiva malli…'}});
+  if(![...$('sModel').options].some(x=>x.value===cfg().model))$('sModel').insertAdjacentHTML('afterbegin',`<option>${esc(cfg().model)}</option>`);
+  $('sModel').value=cfg().model;
   o.textContent=`Yhteys toimii. Malli: ${cfg().model}.`;
  }catch(e){o.textContent='Yhteys ei toimi: '+(e.message||e)}
 };

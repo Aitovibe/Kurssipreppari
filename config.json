@@ -1,6 +1,6 @@
 {
   "proxyUrl": "",
-  "model": "gemini-2.5-flash",
+  "model": "",
   "speechLang": "fi-FI",
   "courses": []
 }
