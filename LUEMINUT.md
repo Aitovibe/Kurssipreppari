@@ -117,6 +117,7 @@ Opiskelija avaa osoitteen ja voi asentaa sovelluksen:
 ## Ominaisuudet
 - **Tiedostot:** PDF (myös skannattu), Word (.docx ja vanha .doc), PowerPoint (.pptx ja vanha .ppt, myös puhujan muistiinpanot), Excel (.xlsx/.xls), LibreOffice (.odt/.odp/.ods), RTF, teksti, valokuvat
 - **Tekstintunnistus:** skannatut sivut, valokuvat ja käsin kirjoitetut muistiinpanot luetaan Geminillä
+- **Tekstin tarkistus:** tiedoston kohdalla on **Tarkista teksti** / **Näytä teksti** -painike. Sillä voi lukea ja korjata tunnistetun tekstin. **Seuraava epävarma kohta** hyppää Geminin epävarmoiksi merkitsemiin kohtiin ([?] ja [epäselvä]).
 - **Kysymykset:** koe- tai näyttötila, tarkentavat jatkokysymykset (enintään 2) ja mallivastaus lähdeviitteineen
 - **Loppupalaute:** vahvuudet, kehitettävät asiat, aiheittainen hallinta, arvio arviointiperusteita vasten ja huomiot omista muistiinpanoista
 - **Puhe:** vastaaminen puhumalla (Chrome/Edge sekä Androidin Chrome; muualla näppäimistön mikrofoni) ja kysymysten lukeminen ääneen laitteen omalla puheäänellä

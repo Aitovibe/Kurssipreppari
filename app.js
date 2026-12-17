@@ -93,8 +93,19 @@ function renderCourses(){
 function renderCourseSelect(){
  $('pCourse').innerHTML=courses.length?courses.map(c=>`<option value="${esc(c.id)}">${esc(c.name)}${c.shared?' (jaettu)':''}</option>`).join(''):'<option value="">Lisää ensin kurssi</option>';
 }
+let view=null; // {k,i,buf}: document whose text is being checked
+const UNSURE=/\[\?\]|\[epäselvä\]/g;
+const unsure=t=>(String(t).match(UNSURE)||[]).length;
+const isOcr=t=>/tekstintunnistus\]/.test(String(t).slice(0,400))||/\[sivu \d+, tekstintunnistus\]/.test(t);
+function nextUnsure(first){ // select the next [?] / [epäselvä] in the text and scroll it into view
+ const t=$('vt');if(!t)return;const v=t.value;UNSURE.lastIndex=first?0:t.selectionEnd;
+ let m=UNSURE.exec(v);if(!m){UNSURE.lastIndex=0;m=UNSURE.exec(v)}UNSURE.lastIndex=0;if(!m){$('vcount').textContent='0';return}
+ const st=t.scrollTop;t.value=v.slice(0,m.index);const y=t.scrollHeight;t.value=v;t.scrollTop=Math.max(0,y-t.clientHeight/2);
+ t.focus({preventScroll:true});t.setSelectionRange(m.index,m.index+m[0].length);
+}
+document.addEventListener('input',e=>{if(e.target.id==='vt'&&view){view.buf=e.target.value;const c=$('vcount');if(c)c.textContent=unsure(view.buf)}});
 function openEditor(c,full){
- draft={id:c?.id||uidGen(),name:c?.name||'',shared:false,materials:full?.materials||[],goals:full?.goals||[],criteria:full?.criteria||[],notes:full?.notes||[],existing:!!c};
+ view=null;draft={id:c?.id||uidGen(),name:c?.name||'',shared:false,materials:full?.materials||[],goals:full?.goals||[],criteria:full?.criteria||[],notes:full?.notes||[],existing:!!c};
  $('edTitle').textContent=c?'Muokkaa kurssia':'Uusi kurssi';
  $('cName').value=draft.name;
  $('editor').classList.remove('hidden');renderSlots();$('cName').focus();
@@ -106,7 +117,12 @@ function renderSlots(){
   <label class="drop" id="drop-${s.k}">Valitse tai pudota tiedosto${s.multi?'ja':''}<input type="file" id="f-${s.k}" data-k="${s.k}" ${s.multi?'multiple':''} accept=".pdf,.docx,.docm,.dotx,.pptx,.pptm,.ppsx,.potx,.xlsx,.xlsm,.xls,.ods,.odt,.odp,.rtf,.txt,.md,.csv,.tsv,.html,.htm,.doc,.dot,.ppt,.pps,.pot,.jpg,.jpeg,.png,.webp,image/*,text/plain,application/pdf"></label>
   ${s.cam?`<label class="drop cam" id="cam-${s.k}">Ota kuva muistiinpanoista<input type="file" id="c-${s.k}" data-k="${s.k}" accept="image/*" capture="environment" multiple></label>`:''}
   <div class="status busy small" id="st-${s.k}" aria-live="polite"></div>
-  <ul class="files">${arr.map((f,i)=>`<li><span>${esc(f.name)} <span class="muted">· ${esc(f.text.length.toLocaleString('fi'))} merkkiä</span></span><button class="ghost" data-act="rm" data-k="${s.k}" data-i="${i}">Poista</button></li>`).join('')}</ul>
+  <ul class="files">${arr.map((f,i)=>{const open=view&&view.k===s.k&&view.i===i,u=unsure(f.text),ocr=isOcr(f.text);
+   return `<li class="${open?'open':''}"><div class="fl"><span>${esc(f.name)} <span class="muted">· ${esc(f.text.length.toLocaleString('fi'))} merkkiä</span>${ocr?` <span class="tag ${u?'warn':''}">${u?`Tunnistettu · ${u} epävarmaa kohtaa`:'Tunnistettu'}</span>`:''}</span>
+   <span class="fb">${open?'':`<button class="ghost" data-act="view" data-k="${s.k}" data-i="${i}">${ocr?'Tarkista teksti':'Näytä teksti'}</button>`}<button class="ghost" data-act="rm" data-k="${s.k}" data-i="${i}">Poista</button></span></div>
+   ${open?`<div class="viewer"><p class="muted small" style="margin:6px 0">${ocr?'Tarkista tunnistettu teksti ja korjaa virheet. Kohdat [?] ja [epäselvä] ovat tekoälylle epävarmoja – korjaa ne ja poista merkintä. ':''}Kurssi tallentuu vasta, kun painat lopuksi Tallenna kurssi.</p>
+   <textarea id="vt" class="vt" spellcheck="true" aria-label="Dokumentin ${esc(f.name)} teksti">${esc(view.buf)}</textarea>
+   <div class="row" style="margin-top:6px"><button type="button" class="hl" data-act="vsave">Hyväksy muutokset</button><button type="button" class="ghost" data-act="vcancel">Peruuta</button><button type="button" class="ghost" data-act="vnext" id="vnext">Seuraava epävarma kohta (<span id="vcount">${unsure(view.buf)}</span>)</button></div></div>`:''}</li>`}).join('')}</ul>
   <label for="t-${s.k}" class="small">…tai liitä teksti</label>
   <textarea id="t-${s.k}" placeholder="Liitä teksti tähän"></textarea>
   <button type="button" class="ghost" data-act="paste" data-k="${s.k}" style="margin-top:6px">Lisää liitetty teksti</button></div>`}).join('');
@@ -301,6 +317,7 @@ async function addFiles(k,files){
    const t=list.map(x=>`[kuva ${x.n}: ${imgs[x.n-1].name}, tekstintunnistus]\n${got[x.n]||''}`).join('\n\n').replace(/[ \t]+/g,' ').trim();
    const nm=k==='notes'?'Muistiinpanot':'Kuvat';
    draft[k].push({name:imgs.length>1?`${nm} (${imgs.length} kuvaa, ${new Date().toLocaleDateString('fi')})`:imgs[0].name,text:t});
+   note('Teksti tunnistettiin. Tarkista se Tarkista teksti -painikkeella ennen tallennusta.',false);
   }catch(e){note(`Kuvia ei voitu lukea: ${e.message||e}`)}
  }
  for(const f of files){
@@ -565,7 +582,12 @@ document.addEventListener('click',async e=>{
  if(a==='del'&&c){if(b.dataset.sure){await store.del(`${baseOf(c)}/${c.id}`);for(let i=0;i<(c.nParts||0);i++)await store.del(`${baseOf(c)}/${c.id}/parts/p${i}`);if(ctxCache.id===c.id)ctxCache={id:null};loadCourses()}else{b.dataset.sure=1;b.textContent='Vahvista poisto'}}
  if(a==='exp'&&c)exportCourse(c);
  if(a==='prep'&&c){$('pCourse').value=c.id;S.sess=null;go('prep')}
- if(a==='rm'){draft[b.dataset.k].splice(+b.dataset.i,1);renderSlots()}
+ if(a==='rm'){if(view&&view.k===b.dataset.k)view=null;draft[b.dataset.k].splice(+b.dataset.i,1);renderSlots()}
+ if(a==='view'){const k=b.dataset.k,i=+b.dataset.i;view={k,i,buf:draft[k][i].text};renderSlots();const t=$('vt');t?.focus({preventScroll:true});t?.closest('li').scrollIntoView({block:'nearest'});if(unsure(view.buf))nextUnsure(true)}
+ if(a==='vcancel'){view=null;renderSlots()}
+ if(a==='vsave'&&view){const t=$('vt').value.trim();if(!t){note('Teksti on tyhjä. Jos et tarvitse dokumenttia, poista se Poista-painikkeella.');return}
+  draft[view.k][view.i].text=t;view=null;renderSlots();note('Muutokset hyväksytty. Muista vielä Tallenna kurssi.',false)}
+ if(a==='vnext')nextUnsure()
  if(a==='paste'){const t=$('t-'+b.dataset.k).value.trim();if(t){draft[b.dataset.k].push({name:'Liitetty teksti '+(draft[b.dataset.k].length+1),text:t});renderSlots()}}
  if(a==='ocrstop'){ocrStop=true;b.disabled=true;b.textContent='Keskeytetään…'}
  if(a==='say'){const k=b.dataset.i+'-'+b.dataset.j;if(spkKey===k){tts?.stop();return}const q=S.sess?.items[+b.dataset.i]?.turns[+b.dataset.j]?.q;if(q)say([q],k)}
@@ -584,7 +606,7 @@ document.addEventListener('click',async e=>{
   try{await navigator.clipboard.writeText(t);b.textContent='Kopioitu'}catch{b.textContent='Kopiointi ei onnistunut'}}
 });
 $('newBtn').onclick=()=>openEditor();
-$('cancelBtn').onclick=()=>{draft=null;$('editor').classList.add('hidden')};
+$('cancelBtn').onclick=()=>{draft=null;view=null;$('editor').classList.add('hidden')};
 $('editor').addEventListener('submit',saveCourse);
 $('slots').addEventListener('change',e=>{if(e.target.type==='file'&&e.target.files.length)addFiles(e.target.dataset.k,[...e.target.files])});
 $('slots').addEventListener('dragover',e=>{if(e.target.closest('label.drop'))e.preventDefault()});
