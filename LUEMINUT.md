@@ -70,6 +70,8 @@ Opiskelija avaa osoitteen ja voi asentaa sovelluksen:
 
 ## Tärkeää tietää
 
+**Automaattinen siirtymä Flash-Liteen.** Ilmaistason Flash-mallilla on tiukka päiväraja (tällä hetkellä noin 20 pyyntöä päivässä koko koululle). Kun se täyttyy, sovellus jatkaa automaattisesti kevyemmällä Flash-Lite-mallilla, jonka päiväraja on selvästi suurempi. Flash otetaan taas käyttöön, kun kiintiö nollautuu (Suomen aikaa noin klo 10). Sovellus siirtää yksittäisen pyynnön Flash-Litelle myös silloin, kun Flash on ruuhkainen tai minuuttiraja on täynnä. Varamallin voi vaihtaa `config.json`-tiedoston kohdasta `fallbackModel`.
+
 **Ilmaiskiintiö on pieni ja yhteinen.** Gemini-avaimen ilmaistaso rajoittaa pyyntöjä minuutissa ja päivässä, ja **kaikki opiskelijat jakavat saman kiintiön**. Tarkista ajantasaiset rajat AI Studion **Rate limits** -sivulta. Google muuttaa niitä ajoittain.
 - Yksi preppaus vie noin 10–20 pyyntöä. Skannattu PDF vie yhden pyynnön kolmea sivua kohden.
 - Jos koko luokka harjoittelee samaan aikaan, raja tulee helposti vastaan. Sovellus odottaa ja yrittää automaattisesti uudelleen, ja kertoo, jos päivän kiintiö on käytetty.

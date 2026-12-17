@@ -1,6 +1,7 @@
 {
   "proxyUrl": "https://kurssipreppari.tapani-e78.workers.dev",
   "model": "gemini-flash-latest",
+  "fallbackModel": "gemini-flash-lite-latest",
   "speechLang": "fi-FI",
   "courses": []
 }

@@ -1,7 +1,7 @@
 const GEMINI = 'https://generativelanguage.googleapis.com/v1beta';
 const hits = new Map();
 const MIME = ['image/jpeg', 'image/png', 'image/webp'];
-const BAD_MODEL = /image|tts|audio|live|veo|imagen|embed|robotics|computer|native/;
+const BAD_MODEL = /image|tts|audio|live|veo|imagen|embed|robotics|computer|native|banana|transcribe/;
 const SEC = { 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' };
 
 function cors(env, origin) {

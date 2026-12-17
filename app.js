@@ -355,18 +355,37 @@ function courseCtx(c,full){
 }
 const GAPI='https://generativelanguage.googleapis.com/v1beta';
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+/* Free-tier quota: when the main model's daily quota is used up, switch to the lighter model until the quota resets.
+   When the main model is busy (per-minute limit or overloaded), send that one request to the lighter model instead of waiting. */
+const LITE=()=>CONFIG.fallbackModel||'gemini-flash-lite-latest';
+const resetClock=ms=>new Date(ms).toLocaleTimeString('fi',{hour:'2-digit',minute:'2-digit'});
+function quotaOut(m){const q=lsJ('kp-quota',{});return q[m]&&q[m]>Date.now()?q[m]:0}
+function markOut(m,secs){const q=lsJ('kp-quota',{}),now=Date.now();for(const k in q)if(q[k]<now)delete q[k];
+ q[m]=now+Math.min(Math.max(secs||3600,60),26*3600)*1000;lsS('kp-quota',q);return q[m]}
+async function quotaInfo(res){let e={};try{e=(await res.clone().json()).error||{}}catch{}
+ const d=Array.isArray(e.details)?e.details:[],v=d.flatMap(x=>x.violations||[]);
+ const delay=parseFloat((d.find(x=>x.retryDelay)||{}).retryDelay)||0;
+ return {daily:v.some(x=>/PerDay/i.test(x.quotaId||'')),delay,own:/Liian monta/.test(e.message||'')}}
 async function gemini(parts,{json=true,maxTokens=8192,onWait,onHeal,noRetry=false,noHeal=false}={}){
- let c=cfg();let healed=false;if(!aiReady())throw new Error('Tekoälyyhteyttä ei ole määritetty. Avaa Asetukset-välilehti.');
+ let c=cfg();let healed=false,triedLite=false;if(!aiReady())throw new Error('Tekoälyyhteyttä ei ole määritetty. Avaa Asetukset-välilehti.');
+ let model=c.model;if(model!==LITE()&&quotaOut(model)){model=LITE();triedLite=true}
  const body={contents:[{role:'user',parts}],generationConfig:{maxOutputTokens:maxTokens,temperature:json?0.7:0.1,...(json?{responseMimeType:'application/json'}:{})}};
  for(let attempt=0;;attempt++){
   let res;
   try{
    res=c.mode==='proxy'
-    ?await fetch(c.proxyUrl.replace(/\/+$/,'')+'/generate',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({model:c.model,request:body})})
-    :await fetch(`${GAPI}/models/${encodeURIComponent(c.model)}:generateContent`,{method:'POST',headers:{'content-type':'application/json','x-goog-api-key':c.apiKey},body:JSON.stringify(body)});
+    ?await fetch(c.proxyUrl.replace(/\/+$/,'')+'/generate',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({model,request:body})})
+    :await fetch(`${GAPI}/models/${encodeURIComponent(model)}:generateContent`,{method:'POST',headers:{'content-type':'application/json','x-goog-api-key':c.apiKey},body:JSON.stringify(body)});
   }catch{throw new Error('Tekoälypalveluun ei saatu yhteyttä. Tarkista verkkoyhteys'+(c.mode==='proxy'?' ja välipalvelimen osoite.':'.'))}
-  if(res.status===404&&!noHeal&&!healed){healed=true;onHeal?.();const m=await pickModel(c.model);if(m){c=cfg();attempt--;continue}}
-  if((res.status===429||res.status===503||res.status===500)&&attempt<3&&!noRetry){const w=[15,30,60][attempt];onWait?.(w);await sleep(w*1000);continue}
+  if(res.status===404&&model===c.model&&!noHeal&&!healed){healed=true;onHeal?.();const m=await pickModel(c.model);if(m){c=cfg();model=c.model;attempt--;continue}}
+  let qi=null;
+  if(res.status===429){qi=await quotaInfo(res);
+   if(qi.daily){const until=markOut(model,qi.delay);
+    if(model!==LITE())note(`Päivän Flash-kiintiö on käytetty, joten preppaus jatkuu kevyemmällä Flash-Lite-mallilla. Flash on taas käytössä noin klo ${resetClock(until)}.`,false)}}
+  if((res.status===429&&!qi.own||res.status===503)&&!triedLite&&model!==LITE()){triedLite=true;model=LITE();attempt--;continue}
+  if(res.status===429&&qi.daily){const t=Math.min(quotaOut(model)||Infinity,quotaOut(c.model)||Infinity);
+   throw new Error(`Päivän ilmainen Gemini-kiintiö on käytetty${model===LITE()?' myös kevyemmällä Flash-Lite-mallilla':''}. Preppausta voi jatkaa noin klo ${resetClock(isFinite(t)?t:Date.now()+3600e3)} alkaen.`)}
+  if((res.status===429||res.status===503||res.status===500)&&attempt<3&&!noRetry){const w=Math.round(Math.min(Math.max(qi?.delay||0,[15,30,60][attempt]),90));onWait?.(w);await sleep(w*1000);continue}
   if(!res.ok){let m='';try{m=(await res.json()).error?.message||''}catch{}
    if(res.status===429)throw new Error('Gemini-ilmaiskiintiö on käytetty (minuutti- tai päiväraja). Odota hetki tai jatka huomenna.');
    if(res.status===400&&/API key/i.test(m))throw new Error('Gemini API -avain ei kelpaa. Tarkista avain asetuksista.');
@@ -389,7 +408,7 @@ async function listModels(){
   :'Googlen palveluun ei saatu yhteyttä. Tarkista verkkoyhteys.')}
  if(!r.ok){let m='';try{m=(await r.json()).error?.message||''}catch{}throw new Error(`${r.status} ${m}`)}
  const ver=n=>{const x=n.match(/gemini-(\d+(?:\.\d+)?)/);return x?parseFloat(x[1]):0};
- const bad=/lite|exp|tts|image|live|audio|embed|learnlm|aqa|computer|robotics|native|nano|veo|imagen/;
+ const bad=/lite|exp|tts|image|live|audio|embed|learnlm|aqa|computer|robotics|native|nano|banana|transcribe|decision|omni|customtools|veo|imagen/;
  const rank=n=>(n==='gemini-flash-latest'?-1000:0)+(bad.test(n)?200:0)+(/preview/.test(n)?50:0)+(/flash/.test(n)?0:/pro/.test(n)?20:40)-ver(n)*2;
  return ((await r.json()).models||[]).filter(m=>(m.supportedGenerationMethods||[]).includes('generateContent')&&/gemini/.test(m.name))
   .map(m=>m.name.replace(/^models\//,'')).filter((v,i,a)=>a.indexOf(v)===i).sort((a,b)=>rank(a)-rank(b));
@@ -675,7 +694,7 @@ $('testBtn').onclick=async()=>{
   await gemini([{text:'Vastaa JSON-objektilla {"ok":true}.'}],{json:true,maxTokens:512,noRetry:true,onHeal:()=>{o.textContent='Malli ei ole käytettävissä – etsitään toimiva malli…'}});
   if(![...$('sModel').options].some(x=>x.value===cfg().model))$('sModel').insertAdjacentHTML('afterbegin',`<option>${esc(cfg().model)}</option>`);
   $('sModel').value=cfg().model;
-  o.textContent=`Yhteys toimii. Malli: ${cfg().model}.`;
+  o.textContent=`Yhteys toimii. Malli: ${cfg().model}.`+(quotaOut(cfg().model)?` Päivän kiintiö on käytetty, joten käytössä on nyt ${LITE()} (noin klo ${resetClock(quotaOut(cfg().model))} asti).`:'');
  }catch(e){o.textContent='Yhteys ei toimi: '+(e.message||e)}
 };
 $('importFile').addEventListener('change',e=>{const f=e.target.files[0];e.target.value='';if(f)importCourse(f)});
